@@ -644,7 +644,7 @@ def build_body(gender):
                 ((0.233 * side, -0.4255, 0.000), 0.0370, 0.0360),  # reforço/divisão do cotovelo
                 ((0.247 * side, -0.440,  0.001), 0.0365, 0.0355),  # cotovelo
                 ((forearm_mid[0] * side, forearm_mid[1], forearm_mid[2]), 0.0355, 0.0350),  # meio do antebraço
-                ((wrist_target[0] * side, wrist_target[1], wrist_target[2]), 0.0350, 0.0350),  # punho
+                ((wrist_target[0] * side, wrist_target[1], wrist_target[2]), 0.0325, 0.0325),  # punho: cintura -8.4%/-7.1% vs arm[-2]
             ]
         else:
             path = [
@@ -655,7 +655,7 @@ def build_body(gender):
                 ((0.227 * side, -0.424,  0.000), 0.0298, 0.0290),  # reforço/divisão do cotovelo
                 ((0.242 * side, -0.439,  0.001), 0.0290, 0.0285),  # cotovelo
                 ((forearm_mid[0] * side, forearm_mid[1], forearm_mid[2]), 0.0280, 0.0275),  # meio do antebraço
-                ((wrist_target[0] * side, wrist_target[1], wrist_target[2]), 0.0270, 0.0270),  # punho
+                ((wrist_target[0] * side, wrist_target[1], wrist_target[2]), 0.0257, 0.0257),  # punho: cintura -8.2%/-6.5% vs arm[-2]
             ]
 
         pts_with_root = [hole_center] + [p[0] for p in path]
@@ -1175,10 +1175,12 @@ def build_head(gender):
         g_cheek = math.exp(-((y_q - (y_eye - 0.052)) / 0.040) ** 2)
         return (brow_amt * g_brow + eye_amt * g_eye + cheek_amt * g_cheek) * t
 
-    # Base da mandíbula em diagonal: queda frontal um pouco maior + nuca recolhida
-    # abrem o ângulo inferior (sem bico) e traçam a linha do maxilar da junção do
-    # pescoço até a ponta do queixo, mantendo a base compatível com o pescoço.
-    chin_drop = 0.010 if is_male else 0.009
+    # Base da mandíbula em diagonal: queda frontal MENOR (T18: ponta do queixo
+    # menos afiada) + recuo frontal da base + nuca recolhida abrem o ângulo
+    # inferior (sem bico) e arredondam o submento até a entrada do pescoço,
+    # mantendo a base compatível com o encaixe no pescoço.
+    chin_drop = 0.0065 if is_male else 0.006
+    chin_recede = 0.006 if is_male else 0.005  # recua a base frontal (z) da mandíbula
     nape_tuck = 0.009
     n_seg = 12
     rings = []
@@ -1193,9 +1195,12 @@ def build_head(gender):
             z += front_z_offset(y, ca)
             vy = y
             if li == 0:
-                # Base arredondada: o queixo desce na frente e a nuca recolhe para o
-                # pescoço — elimina o degrau horizontal do antigo disco inferior.
+                # Base arredondada: o queixo desce um pouco menos na frente, a
+                # base frontal recua (submento arredondado, sem ponta fina) e a
+                # nuca recolhe para o pescoço — elimina o degrau horizontal do
+                # antigo disco inferior.
                 vy = y - chin_drop * max(0.0, ca) + nape_tuck * max(0.0, -ca)
+                z -= chin_recede * max(0.0, ca)
             ring.append(mb.add_vert(x, vy, z))
         rings.append(ring)
     mb.add_ring_tube(rings, cap_bottom=True, cap_top=True, uv_fn=uv_fn)
@@ -1439,50 +1444,56 @@ def build_hand(variant):
         return frames
 
     sc = 0.86 if is_fem else 1.0
-    # Raio exato do último anel do braço em male (0.035) e female (0.027)
-    r_wrist = 0.027 if is_fem else 0.035
+    # Raio exato do NOVO ultimo anel do braco (cintura do pulso): male 0.0325
+    # (-8.4% vs arm[-2] 0.0355) e female 0.0257 (-8.2% vs 0.0280), com o anel
+    # raiz da palma (palm[0]) no MESMO raio -> encaixe 0.000000 em todos os morphs.
+    r_wrist = 0.0257 if is_fem else 0.0325
 
-    # Fileira de nós no fim da palma: largura total = palma inteira (0.076) e
-    # espessura dorsal/palmar = a MESMA espessura da raiz dos dedos (0.023).
-    # Assim os dedos nascem como continuação direta da palma: sem tampa interna,
-    # sem afinamento brusco e sem quina sobrando em volta (razao = 1.0).
+    # Fileira de nós no fim da palma (face distal): largura total = palma inteira
+    # (0.076) e espessura dorsal/palmar = a MESMA espessura da raiz dos dedos
+    # (0.023). A face é TAMPADA (crista de nós contínua) e as raízes dos dedos
+    # nascem embutidas 0.006*sc dentro dela (penetração na faixa 0.004..0.008):
+    # nenhum anel solto, zero fresta em 360°, só o anel do punho fica aberto.
     knuckle_w = 0.076 * sc
     knuckle_t = 0.023 * sc
+    knuckle_d = 0.060
+    root_d = knuckle_d - 0.006  # penetração das raízes = 0.006*sc
     finger_thick = (0.023, 0.021, 0.018, 0.015)
 
     def make_path(f_off, length, widths, thicks):
         return [
-            (pt((0.060 + length * 0.00) * sc, 0.006 * sc, f_off * sc), widths[0] * sc, thicks[0] * sc),
-            (pt((0.060 + length * 0.42) * sc, 0.014 * sc, f_off * sc), widths[1] * sc, thicks[1] * sc),
-            (pt((0.060 + length * 0.78) * sc, 0.028 * sc, f_off * sc), widths[2] * sc, thicks[2] * sc),
-            (pt((0.060 + length * 1.00) * sc, 0.044 * sc, f_off * sc), widths[3] * sc, thicks[3] * sc),
+            (pt((root_d + length * 0.00) * sc, 0.006 * sc, f_off * sc), widths[0] * sc, thicks[0] * sc),
+            (pt((knuckle_d + length * 0.42) * sc, 0.014 * sc, f_off * sc), widths[1] * sc, thicks[1] * sc),
+            (pt((knuckle_d + length * 0.78) * sc, 0.028 * sc, f_off * sc), widths[2] * sc, thicks[2] * sc),
+            (pt((knuckle_d + length * 1.00) * sc, 0.044 * sc, f_off * sc), widths[3] * sc, thicks[3] * sc),
         ]
 
-    # 1. Polegar integrado à lateral (região tenar): raiz cheia embutida na
-    # palma sem tampa interna (cap_root=False), nascendo só a partir de palm[1]
-    # (d > palm[1] = 0.027*sc), fora da faixa imediata do punho.
+    # 1. Polegar integrado à lateral (região tenar): raiz cheia EMBUTIDA na
+    # palma com tampa (cap_root=True) — a tampa fica dentro do volume da palma
+    # (folga >= 0.002 m nas laterais) e o tubo sai pela parede do tenar, sem
+    # prisma sobressaindo e sem anel solto.
     thumb_path = [
-        (pt(0.044 * sc, 0.006 * sc, 0.024 * sc), 0.026 * sc, 0.024 * sc),
+        (pt(0.044 * sc, 0.006 * sc, 0.021 * sc), 0.023 * sc, 0.024 * sc),
         (pt(0.062 * sc, 0.018 * sc, 0.033 * sc), 0.022 * sc, 0.020 * sc),
         (pt(0.078 * sc, 0.030 * sc, 0.037 * sc), 0.017 * sc, 0.016 * sc),
         (pt(0.090 * sc, 0.036 * sc, 0.034 * sc), 0.012 * sc, 0.011 * sc),
     ]
-    mb.add_loft(thumb_path, pref_normal=fwd, sides=6, cap_root=False, tip_point=False)
+    mb.add_loft(thumb_path, pref_normal=fwd, sides=6, cap_root=True, tip_point=False)
 
     # 2. Palma minimalista de 3 anéis (8 lados, quads limpos, mesma ordem k):
-    # palm[0] (d=0) circular = arm[-1] exato; palm[1] (d=0.027*sc) fica na
-    # MESMA fração (45%) do caminho para palm[2] em comprimento, largura,
-    # espessura, centro e em cada vértice k (mix_u/mix_v próprios): cada
-    # vértice de palm[1] cai exatamente na reta palm[0]->palm[2], sem bojo/
-    # barriga nem mudança de inclinação logo após o punho; palm[2]
-    # (d=0.060*sc) = fileira de nós, SEM tampa de saída (cap_tip=False).
+    # palm[0] (d=0) circular = arm[-1] exato (cintura do pulso); palm[1]
+    # (d=0.027*sc) mantém a MESMA fração do caminho para palm[2] em comprimento,
+    # centro e espessura, mas a LARGURA abre de forma CONVEXA (potência 1.6:
+    # palm[1] fica abaixo da reta palm[0]->palm[2], sem barriga) — a palma
+    # continua estreita logo após o punho e acelera a abertura até a fileira de
+    # nós; palm[2] (d=0.060*sc) = fileira de nós TAMPADA (crista de nós).
     palm_d1 = 0.027 * sc
     palm_d2 = 0.060 * sc
     palm_w0 = r_wrist * 2.0
     palm_t0 = r_wrist * 2.0
     palm_i2 = 0.006 * sc
-    palm_f1 = palm_d1 / palm_d2  # 0.45: mesma fração em comprimento, largura e espessura
-    palm_w1 = (1.0 - palm_f1) * palm_w0 + palm_f1 * knuckle_w
+    palm_f1 = palm_d1 / palm_d2  # 0.45: mesma fração em comprimento e espessura
+    palm_w1 = palm_w0 + (knuckle_w - palm_w0) * (palm_f1 ** 1.6)  # abertura convexa
     palm_t1 = (1.0 - palm_f1) * palm_t0 + palm_f1 * knuckle_t
     palm_mix_u = (1.0 - palm_f1) * palm_w0 / palm_w1
     palm_mix_v = (1.0 - palm_f1) * palm_t0 / palm_t1
@@ -1491,36 +1502,39 @@ def build_hand(variant):
         (pt(palm_d1, palm_i2 * palm_f1, 0.0), palm_w1, palm_t1, (palm_mix_u, palm_mix_v)),
         (pt(palm_d2, palm_i2, 0.0), knuckle_w, knuckle_t, 0.0),
     ]
-    add_rect_loft(mb, build_frames(palm_path, fixed_tang=down), cap_root=False, cap_tip=False, round_root=True)
+    add_rect_loft(mb, build_frames(palm_path, fixed_tang=down), cap_root=False, cap_tip=True, round_root=True)
 
-    # 3. Indicador: raiz na mesma cota/espessura da fileira de nós (sem cap_root)
+    # 3. Indicador: raiz embutida na face da palma (cap_root=True, penetração
+    # 0.006*sc) com largura de raiz 0.002 menor que a do 1º segmento para a
+    # tampa ficar inteiramente dentro da parede da palma em todos os morphs.
     index_path = make_path(
-        0.0275,
+        0.0273,
         0.056,
-        (0.019, 0.018, 0.016, 0.013),
+        (0.017, 0.018, 0.016, 0.013),
         finger_thick,
     )
-    add_rect_loft(mb, build_frames(index_path), cap_root=False, cap_tip=True)
+    add_rect_loft(mb, build_frames(index_path), cap_root=True, cap_tip=True)
 
-    # 4. Médio + anelar + mínimo: bloco único no c_grip (cobre TODA a largura da
-    # palma junto com o indicador: [-0.0385, +0.037]) ou 4 dedos no articulated,
-    # todos nascendo da espessura total da fileira de nós.
+    # 4. Médio + anelar + mínimo: bloco único no c_grip (largura quase total
+    # da palma junto com o indicador) ou 4 dedos no articulated com ESPAÇAMENTO
+    # LATERAL UNIFORME (folga 0.0032 na raiz e 0.0030 na face, margem 0.002 nas
+    # laterais) — todos com raiz embutida (cap_root=True) na crista de nós.
     if not is_art:
         block3_path = make_path(
-            -0.0105,
+            -0.0090,
             0.058,
-            (0.056, 0.054, 0.051, 0.048),
+            (0.053, 0.054, 0.051, 0.048),
             finger_thick,
         )
-        add_rect_loft(mb, build_frames(block3_path), cap_root=False, cap_tip=True)
+        add_rect_loft(mb, build_frames(block3_path), cap_root=True, cap_tip=True)
     else:
         other_fingers = [
-            ( 0.0075, 0.060, (0.018, 0.017, 0.015, 0.012), finger_thick),                    # médio
-            (-0.0105, 0.056, (0.017, 0.016, 0.014, 0.012), (0.023, 0.020, 0.017, 0.0145)),  # anelar
-            (-0.0285, 0.048, (0.016, 0.015, 0.013, 0.011), (0.023, 0.018, 0.016, 0.013)),   # mínimo
+            ( 0.0076, 0.060, (0.016, 0.017, 0.015, 0.012), finger_thick),                    # médio
+            (-0.0111, 0.056, (0.015, 0.016, 0.014, 0.012), (0.023, 0.020, 0.017, 0.0145)),  # anelar
+            (-0.0288, 0.048, (0.014, 0.015, 0.013, 0.011), (0.023, 0.018, 0.016, 0.013)),   # mínimo
         ]
         for f_off, length, widths, thicks in other_fingers:
-            add_rect_loft(mb, build_frames(make_path(f_off, length, widths, thicks)), cap_root=False, cap_tip=True)
+            add_rect_loft(mb, build_frames(make_path(f_off, length, widths, thicks)), cap_root=True, cap_tip=True)
 
     # Morph targets sincronizados com WRIST_RADIAL (costura do punho sempre vedada)
     morphs = {k: [] for k in ("pancudo", "forte", "magrelo", "gordo_obeso")}
