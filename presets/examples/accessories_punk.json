@@ -1,0 +1,8 @@
+{
+  "name": "accessories_punk",
+  "sockets": {
+    "neck_mid": [{ "type": "spiked_collar", "clearance": 0.005, "spikes": 8 }],
+    "wrist_L":  [{ "type": "spiked_band",   "clearance": 0.005, "spikes": 6 }],
+    "wrist_R":  [{ "type": "spiked_band",   "clearance": 0.005, "spikes": 6 }]
+  }
+}

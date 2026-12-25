@@ -1,0 +1,9 @@
+{
+  "name": "chibi-sd-framework",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "viewer": "echo \"TODO: aguardando implementação do viewer em runtime_threejs/viewer/index.html\"",
+    "validate": "node validator/check_silhouette.js"
+  }
+}
