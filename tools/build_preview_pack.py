@@ -1468,25 +1468,22 @@ def build_hand(variant):
             (pt((knuckle_d + length * 1.00) * sc, 0.044 * sc, f_off * sc), widths[3] * sc, thicks[3] * sc),
         ]
 
-    # 1. Polegar integrado à lateral (região tenar): raiz cheia EMBUTIDA na
-    # palma com tampa (cap_root=True) — a tampa fica dentro do volume da palma
-    # (folga >= 0.002 m nas laterais) e o tubo sai pela parede do tenar, sem
-    # prisma sobressaindo e sem anel solto.
-    thumb_path = [
-        (pt(0.044 * sc, 0.006 * sc, 0.021 * sc), 0.023 * sc, 0.024 * sc),
-        (pt(0.062 * sc, 0.018 * sc, 0.033 * sc), 0.022 * sc, 0.020 * sc),
-        (pt(0.078 * sc, 0.030 * sc, 0.037 * sc), 0.017 * sc, 0.016 * sc),
-        (pt(0.090 * sc, 0.036 * sc, 0.034 * sc), 0.012 * sc, 0.011 * sc),
-    ]
-    mb.add_loft(thumb_path, pref_normal=fwd, sides=6, cap_root=True, tip_point=False)
+    def _connect_loops(loop_a, loop_b):
+        pts = [mb.verts[i] for i in loop_a] + [mb.verts[i] for i in loop_b]
+        ref = v_avg(pts)
+        n = len(loop_a)
+        for k in range(n):
+            kn = (k + 1) % n
+            mb.add_face([loop_a[k], loop_a[kn], loop_b[kn], loop_b[k]], ref_center=ref)
 
-    # 2. Palma minimalista de 3 anéis (8 lados, quads limpos, mesma ordem k):
-    # palm[0] (d=0) circular = arm[-1] exato (cintura do pulso); palm[1]
-    # (d=0.027*sc) mantém a MESMA fração do caminho para palm[2] em comprimento,
-    # centro e espessura, mas a LARGURA abre de forma CONVEXA (potência 1.6:
-    # palm[1] fica abaixo da reta palm[0]->palm[2], sem barriga) — a palma
-    # continua estreita logo após o punho e acelera a abertura até a fileira de
-    # nós; palm[2] (d=0.060*sc) = fileira de nós TAMPADA (crista de nós).
+    def _cap_tip(ring, prev_ring):
+        c = v_avg([mb.verts[i] for i in ring])
+        ci = mb.add_vert(*c)
+        ref = v_avg([mb.verts[i] for i in prev_ring])
+        n = len(ring)
+        for k in range(n):
+            mb.add_face([ci, ring[k], ring[(k + 1) % n]], ref_center=ref)
+
     palm_d1 = 0.027 * sc
     palm_d2 = 0.060 * sc
     palm_w0 = r_wrist * 2.0
@@ -1497,44 +1494,284 @@ def build_hand(variant):
     palm_t1 = (1.0 - palm_f1) * palm_t0 + palm_f1 * knuckle_t
     palm_mix_u = (1.0 - palm_f1) * palm_w0 / palm_w1
     palm_mix_v = (1.0 - palm_f1) * palm_t0 / palm_t1
-    palm_path = [
-        (pt(0.000, 0.000, 0.0), palm_w0, palm_t0, 1.0),
-        (pt(palm_d1, palm_i2 * palm_f1, 0.0), palm_w1, palm_t1, (palm_mix_u, palm_mix_v)),
-        (pt(palm_d2, palm_i2, 0.0), knuckle_w, knuckle_t, 0.0),
-    ]
-    add_rect_loft(mb, build_frames(palm_path, fixed_tang=down), cap_root=False, cap_tip=True, round_root=True)
-
-    # 3. Indicador: raiz embutida na face da palma (cap_root=True, penetração
-    # 0.006*sc) com largura de raiz 0.002 menor que a do 1º segmento para a
-    # tampa ficar inteiramente dentro da parede da palma em todos os morphs.
-    index_path = make_path(
-        0.0273,
-        0.056,
-        (0.017, 0.018, 0.016, 0.013),
-        finger_thick,
-    )
-    add_rect_loft(mb, build_frames(index_path), cap_root=True, cap_tip=True)
-
-    # 4. Médio + anelar + mínimo: bloco único no c_grip (largura quase total
-    # da palma junto com o indicador) ou 4 dedos no articulated com ESPAÇAMENTO
-    # LATERAL UNIFORME (folga 0.0032 na raiz e 0.0030 na face, margem 0.002 nas
-    # laterais) — todos com raiz embutida (cap_root=True) na crista de nós.
     if not is_art:
-        block3_path = make_path(
-            -0.0090,
-            0.058,
-            (0.053, 0.054, 0.051, 0.048),
-            finger_thick,
-        )
-        add_rect_loft(mb, build_frames(block3_path), cap_root=True, cap_tip=True)
-    else:
-        other_fingers = [
-            ( 0.0076, 0.060, (0.016, 0.017, 0.015, 0.012), finger_thick),                    # médio
-            (-0.0111, 0.056, (0.015, 0.016, 0.014, 0.012), (0.023, 0.020, 0.017, 0.0145)),  # anelar
-            (-0.0288, 0.048, (0.014, 0.015, 0.013, 0.011), (0.023, 0.018, 0.016, 0.013)),   # mínimo
+        # --- c_grip: malha única soldada (palma + polegar + dedos), sem tampas internas ---
+        wa_p = fwd
+        ta_p = v_norm(v_cross(wa_p, down), inward)
+        rect_profile = [
+            (0.22, 0.50), (0.50, 0.22), (0.50, -0.22), (0.22, -0.50),
+            (-0.22, -0.50), (-0.50, -0.22), (-0.50, 0.22), (-0.22, 0.50),
         ]
-        for f_off, length, widths, thicks in other_fingers:
-            add_rect_loft(mb, build_frames(make_path(f_off, length, widths, thicks)), cap_root=True, cap_tip=True)
+        circ_profile = [
+            (0.50 * math.sin((k / 8) * math.tau), 0.50 * math.cos((k / 8) * math.tau))
+            for k in range(8)
+        ]
+
+        def _ring8(center, w, t, mix):
+            mu, mv = mix if isinstance(mix, (tuple, list)) else (mix, mix)
+            ring = []
+            for k in range(8):
+                ru, rv = rect_profile[k]
+                cu, cv = circ_profile[k]
+                u = ru * (1.0 - mu) + cu * mu
+                v = rv * (1.0 - mv) + cv * mv
+                p = v_add(center, v_add(v_scale(wa_p, u * w), v_scale(ta_p, v * t)))
+                ring.append(mb.add_vert(*p))
+            return ring
+
+        palm_rings = [
+            _ring8(pt(0.0, 0.0, 0.0), palm_w0, palm_t0, 1.0),
+            _ring8(pt(palm_d1, palm_i2 * palm_f1, 0.0), palm_w1, palm_t1, (palm_mix_u, palm_mix_v)),
+            _ring8(pt(palm_d2, palm_i2, 0.0), knuckle_w, knuckle_t, 0.0),
+        ]
+        r0, r1, r2 = palm_rings
+        _connect_loops(r0, r1)
+        # janela lateral-palmar no lado +fwd entre palm[1] e palm[2] (k=1 -> k=2)
+        for k in range(8):
+            if k == 1:
+                continue
+            kn = (k + 1) % 8
+            ref = v_avg([mb.verts[i] for i in r1] + [mb.verts[i] for i in r2])
+            mb.add_face([r1[k], r1[kn], r2[kn], r2[k]], ref_center=ref)
+
+        # Polegar: raiz = borda da janela [r1[1], r1[2], r2[2], r2[1]]
+        th_root = [r1[1], r1[2], r2[2], r2[1]]
+        th_c0 = v_avg([mb.verts[i] for i in th_root])
+
+        def _thumb_ring(c, a, b):
+            # perfil fixo no plano (ta_p, down), mesma ordem da janela
+            prof = [(1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+            ring = []
+            for u, v in prof:
+                p = v_add(c, v_add(v_scale(ta_p, u * a), v_scale(down, v * b)))
+                ring.append(mb.add_vert(*p))
+            return ring
+
+        th_r1 = _thumb_ring(v_add(th_c0, v_add(v_scale(fwd, 0.008 * sc), v_add(v_scale(inward, 0.012 * sc), v_scale(down, 0.014 * sc)))), 0.011 * sc, 0.011 * sc)
+        th_r2 = _thumb_ring(v_add(th_c0, v_add(v_scale(fwd, 0.016 * sc), v_add(v_scale(inward, 0.024 * sc), v_scale(down, 0.028 * sc)))), 0.008 * sc, 0.008 * sc)
+        th_r3 = _thumb_ring(v_add(th_c0, v_add(v_scale(fwd, 0.024 * sc), v_add(v_scale(inward, 0.032 * sc), v_scale(down, 0.040 * sc)))), 0.005 * sc, 0.004 * sc)
+        _connect_loops(th_root, th_r1)
+        _connect_loops(th_r1, th_r2)
+        _connect_loops(th_r2, th_r3)
+        _cap_tip(th_r3, th_r2)
+
+        # Dedos em C soldados à borda distal r2: indicador [k0..k3], bloco [k0,k3,k4..k7]
+        idx_root = [r2[0], r2[1], r2[2], r2[3]]
+        blk_root = [r2[0], r2[3], r2[4], r2[5], r2[6], r2[7]]
+        idx_prof = [(-1.0, 1.0), (1.0, 0.44), (1.0, -0.44), (-1.0, -1.0)]
+        blk_prof = [(1.0, 1.0), (1.0, -1.0), (-0.15, -1.0), (-1.0, -0.45), (-1.0, 0.45), (-0.15, 1.0)]
+
+        def _make_finger(root_loop, prof, f_off, length, halfw, halft):
+            c0 = v_avg([mb.verts[i] for i in root_loop])
+            centers = [c0]
+            for frac, ic in ((0.36, 0.016), (0.72, 0.030), (1.00, 0.046)):
+                centers.append(pt((knuckle_d + length * frac) * sc, ic * sc, f_off * sc))
+            prev = root_loop
+            prev_ring2 = root_loop
+            for j in range(1, 4):
+                c = centers[j]
+                tang = v_norm(v_sub(c, centers[j - 1]), down) if j == 3 else v_norm(v_sub(centers[j + 1], centers[j - 1]), down)
+                ta_f = v_norm(v_cross(wa_p, tang), inward)
+                a, b = halfw[j - 1] * sc, halft[j - 1] * sc
+                ring = []
+                for u, v in prof:
+                    p = v_add(c, v_add(v_scale(wa_p, u * a), v_scale(ta_f, v * b)))
+                    ring.append(mb.add_vert(*p))
+                _connect_loops(prev, ring)
+                prev_ring2 = prev
+                prev = ring
+            _cap_tip(prev, prev_ring2)
+
+        _make_finger(idx_root, idx_prof, 0.36 * knuckle_w, 0.056, (0.0085, 0.0080, 0.0060), (0.0105, 0.0090, 0.0070))
+        _make_finger(blk_root, blk_prof, -0.1667 * knuckle_w, 0.058, (0.0270, 0.0250, 0.0225), (0.0105, 0.0090, 0.0075))
+    else:
+        # --- articulated: malha única soldada (palma + polegar + 4 dedos com webbing) ---
+        wa_p = fwd
+        ta_p = v_norm(v_cross(wa_p, down), inward)
+        rect_profile_a = [
+            (0.30, 0.50), (0.50, 0.30), (0.50, -0.30), (0.30, -0.50),
+            (-0.30, -0.50), (-0.50, -0.30), (-0.50, 0.30), (-0.30, 0.50),
+        ]
+        circ_profile_a = [
+            (0.50 * math.sin((k / 8) * math.tau), 0.50 * math.cos((k / 8) * math.tau))
+            for k in range(8)
+        ]
+
+        def _ring8_a(center, w, t, mix):
+            mu, mv = mix if isinstance(mix, (tuple, list)) else (mix, mix)
+            ring = []
+            for k in range(8):
+                ru, rv = rect_profile_a[k]
+                cu, cv = circ_profile_a[k]
+                u = ru * (1.0 - mu) + cu * mu
+                v = rv * (1.0 - mv) + cv * mv
+                p = v_add(center, v_add(v_scale(wa_p, u * w), v_scale(ta_p, v * t)))
+                ring.append(mb.add_vert(*p))
+            return ring
+
+        W_a = 0.079 * sc
+        T_a = 0.032 * sc
+        palm_f1_a = palm_d1 / palm_d2
+        palm_w1_a = palm_w0 + (W_a - palm_w0) * (palm_f1_a ** 1.35)
+        palm_t1_a = (1.0 - palm_f1_a) * palm_t0 + palm_f1_a * T_a
+        palm_mix_u_a = (1.0 - palm_f1_a) * palm_w0 / palm_w1_a
+        palm_mix_v_a = (1.0 - palm_f1_a) * palm_t0 / palm_t1_a
+        palm_rings = [
+            _ring8_a(pt(0.0, 0.0, 0.0), palm_w0, palm_t0, 1.0),
+            _ring8_a(pt(palm_d1, palm_i2 * palm_f1_a, 0.0), palm_w1_a, palm_t1_a, (palm_mix_u_a, palm_mix_v_a)),
+            _ring8_a(pt(palm_d2, palm_i2, 0.0), W_a, T_a, 0.0),
+        ]
+        r0, r1, r2 = palm_rings
+        _connect_loops(r0, r1)
+        # janela lateral-palmar ampla (2 quads, k=1..2) entre palm[1] e palm[2]
+        for k in range(8):
+            if k in (1, 2):
+                continue
+            kn = (k + 1) % 8
+            ref = v_avg([mb.verts[i] for i in r1] + [mb.verts[i] for i in r2])
+            mb.add_face([r1[k], r1[kn], r2[kn], r2[k]], ref_center=ref)
+
+        # Polegar arredondado (6 lados) integrado à janela lateral-palmar.
+        th_root = [r1[1], r1[2], r1[3], r2[3], r2[2], r2[1]]
+        th_c0 = v_avg([mb.verts[i] for i in th_root])
+        th_prof = [(0.55, -1.0), (-0.35, -1.0), (-1.0, -0.6), (-1.0, 0.6), (-0.35, 1.0), (0.55, 1.0)]
+
+        def _thumb_ring_a(c, a, b):
+            ring = []
+            for u, v in th_prof:
+                p = v_add(c, v_add(v_scale(ta_p, u * a), v_scale(down, v * b)))
+                ring.append(mb.add_vert(*p))
+            return ring
+
+        th_c1 = v_add(th_c0, v_add(v_scale(fwd, 0.012 * sc), v_add(v_scale(inward, 0.005 * sc), v_scale(down, 0.014 * sc))))
+        th_c2 = v_add(th_c0, v_add(v_scale(fwd, 0.024 * sc), v_add(v_scale(inward, 0.014 * sc), v_scale(down, 0.028 * sc))))
+        th_c3 = v_add(th_c0, v_add(v_scale(fwd, 0.036 * sc), v_add(v_scale(inward, 0.024 * sc), v_scale(down, 0.040 * sc))))
+        th_r1 = _thumb_ring_a(th_c1, 0.015 * sc, 0.015 * sc)
+        th_r2 = _thumb_ring_a(th_c2, 0.011 * sc, 0.010 * sc)
+        th_r3 = _thumb_ring_a(th_c3, 0.007 * sc, 0.006 * sc)
+        def _connect_thumb(a_loop, b_loop):
+            n = len(a_loop)
+            for k in range(n):
+                kn = (k + 1) % n
+                mb.add_face([a_loop[k], a_loop[kn], b_loop[kn], b_loop[k]])
+        _connect_thumb(th_root, th_r1)
+        _connect_thumb(th_r1, th_r2)
+        _connect_thumb(th_r2, th_r3)
+        th_tip_c = v_add(th_c3, v_scale(v_norm(v_sub(th_c3, th_c2), down), 0.0025 * sc))
+        th_ci = mb.add_vert(*th_tip_c)
+        for k in range(6):
+            mb.add_face([th_ci, th_r3[k], th_r3[(k + 1) % 6]])
+
+        # Borda distal encaixada em bisel suave: raízes avançadas 0.004*sc e mais espessas.
+        d_root = palm_d2 + 0.004 * sc
+        c2 = pt(d_root, palm_i2, 0.0)
+        W = W_a
+        T = T_a
+
+        def _vbound(au):
+            flat = 0.30 * W
+            edge = 0.5 * W
+            if au <= flat:
+                return 0.5 * T
+            if au >= edge:
+                return 0.30 * T
+            t = (au - flat) / (edge - flat)
+            return (0.5 - 0.20 * t) * T
+
+        specs = [
+            # f_off, length, root_hw, halfwidths (3 anéis), halfthicks (3 anéis)
+            (0.0273, 0.056, 0.0085, (0.0090, 0.0080, 0.0060), (0.0105, 0.0090, 0.0065)),  # indicador
+            (0.0076, 0.060, 0.0080, (0.0085, 0.0075, 0.0055), (0.0105, 0.0090, 0.0065)),  # médio
+            (-0.0111, 0.056, 0.0075, (0.0080, 0.0070, 0.0055), (0.0100, 0.0085, 0.0065)),  # anelar
+            (-0.0288, 0.048, 0.0070, (0.0075, 0.0065, 0.0055), (0.0100, 0.0080, 0.0060)),  # mínimo
+        ]
+        roots = []
+        for f_off, length, root_hw, hws, hts in specs:
+            cu = f_off * sc
+            hw = root_hw * sc
+            au = max(abs(cu - hw), abs(cu + hw))
+            b = min(0.0105 * sc, max(0.004 * sc, _vbound(au) - 0.0004 * sc))
+            tl = mb.add_vert(*v_add(c2, v_add(v_scale(wa_p, cu - hw), v_scale(ta_p, b))))
+            tr = mb.add_vert(*v_add(c2, v_add(v_scale(wa_p, cu + hw), v_scale(ta_p, b))))
+            br = mb.add_vert(*v_add(c2, v_add(v_scale(wa_p, cu + hw), v_scale(ta_p, -b))))
+            bl = mb.add_vert(*v_add(c2, v_add(v_scale(wa_p, cu - hw), v_scale(ta_p, -b))))
+            roots.append({"f_off": f_off, "length": length, "hw": root_hw, "hws": hws, "hts": hts,
+                          "loop": [tl, tr, br, bl], "TL": tl, "TR": tr, "BR": br, "BL": bl})
+
+        c2_in = v_add(c2, v_scale(down, -0.02 * sc))
+
+        def _strip(q_chain, p_chain):
+            i = j = 0
+            nq, np_ = len(q_chain), len(p_chain)
+            while i < nq - 1 or j < np_ - 1:
+                if i == nq - 1:
+                    mb.add_face([q_chain[i], p_chain[j + 1], p_chain[j]], ref_center=c2_in)
+                    j += 1
+                elif j == np_ - 1:
+                    mb.add_face([q_chain[i], q_chain[i + 1], p_chain[j]], ref_center=c2_in)
+                    i += 1
+                else:
+                    uq = v_dot(v_sub(mb.verts[q_chain[i + 1]], c2), wa_p)
+                    up = v_dot(v_sub(mb.verts[p_chain[j + 1]], c2), wa_p)
+                    if uq <= up:
+                        mb.add_face([q_chain[i], q_chain[i + 1], p_chain[j]], ref_center=c2_in)
+                        i += 1
+                    else:
+                        mb.add_face([q_chain[i], p_chain[j + 1], p_chain[j]], ref_center=c2_in)
+                        j += 1
+
+        order_lr = [roots[3], roots[2], roots[1], roots[0]]  # mínimo -> anelar -> médio -> indicador
+        top_inner = []
+        bot_inner = []
+        for rt in order_lr:
+            top_inner.extend([rt["TL"], rt["TR"]])
+            bot_inner.extend([rt["BL"], rt["BR"]])
+        _strip([r2[6], r2[7], r2[0], r2[1]], top_inner)
+        _strip([r2[5], r2[4], r2[3], r2[2]], bot_inner)
+        # leques interdigitais (webbing) e laterais
+        for a, b_rt in zip(order_lr, order_lr[1:]):
+            mb.add_face([a["TR"], b_rt["TL"], b_rt["BL"], a["BR"]], ref_center=c2_in)
+        mb.add_face([r2[6], order_lr[0]["TL"], order_lr[0]["BL"], r2[5]], ref_center=c2_in)
+        mb.add_face([order_lr[-1]["TR"], r2[1], r2[2], order_lr[-1]["BR"]], ref_center=c2_in)
+
+        # 4 dedos individuais em C, 3 anéis de articulação, tampa só na ponta.
+        prof4 = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)]
+        for rt in roots:
+            f_off = rt["f_off"]
+            length = rt["length"]
+            c0 = v_avg([mb.verts[i] for i in rt["loop"]])
+            centers = [
+                c0,
+                pt((knuckle_d + length * 0.42) * sc, 0.014 * sc, f_off * sc),
+                pt((knuckle_d + length * 0.78) * sc, 0.028 * sc, f_off * sc),
+                pt((knuckle_d + length * 1.00) * sc, 0.044 * sc, f_off * sc),
+            ]
+            prev = rt["loop"]
+            prev_prev = rt["loop"]
+            for j in range(1, 4):
+                c = centers[j]
+                if j == 1:
+                    tang = v_norm(v_sub(centers[2], centers[0]), down)
+                elif j == 2:
+                    tang = v_norm(v_sub(centers[3], centers[1]), down)
+                else:
+                    tang = v_norm(v_sub(centers[3], centers[2]), down)
+                ta_f = v_norm(v_cross(wa_p, tang), inward)
+                a = rt["hws"][j - 1] * sc
+                b = rt["hts"][j - 1] * sc
+                ring = []
+                for u, v in prof4:
+                    p = v_add(c, v_add(v_scale(wa_p, u * a), v_scale(ta_f, v * b)))
+                    ring.append(mb.add_vert(*p))
+                _connect_loops(prev, ring)
+                prev_prev = prev
+                prev = ring
+            last_tang = tang
+            tip_c = v_add(v_avg([mb.verts[i] for i in prev]), v_scale(last_tang, 0.0035 * sc))
+            tip_ci = mb.add_vert(*tip_c)
+            tip_ref = v_avg([mb.verts[i] for i in prev_prev])
+            for k in range(4):
+                mb.add_face([tip_ci, prev[k], prev[(k + 1) % 4]], ref_center=tip_ref)
 
     # Morph targets sincronizados com WRIST_RADIAL (costura do punho sempre vedada)
     morphs = {k: [] for k in ("pancudo", "forte", "magrelo", "gordo_obeso")}
