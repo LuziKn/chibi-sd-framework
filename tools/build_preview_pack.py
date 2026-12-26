@@ -1804,118 +1804,484 @@ def build_hand(variant):
     return mb.to_dict(morphs=morphs)
 
 
-def add_hair_cap_dome(mb):
-    """Casca craniana sólida acima da linha da testa e descendo pela nuca (sem esferas soltas)."""
-    dome = [
-        (0.065, 0.194, 0.172, 0.184),
-        (0.115, 0.192, 0.170, 0.182),
-        (0.180, 0.172, 0.152, 0.162),
-        (0.230, 0.122, 0.106, 0.118),
-        (0.265, 0.055, 0.048, 0.052),
-    ]
+_HAIR_HEAD_TRIS_CACHE = None
+_HAIR_RAY_ORIGIN = (0.0, 0.02, 0.0)
+
+
+def _hair_get_head_tris():
+    global _HAIR_HEAD_TRIS_CACHE
+    if _HAIR_HEAD_TRIS_CACHE is not None:
+        return _HAIR_HEAD_TRIS_CACHE
+    tris = []
+    for gender in ("male", "female"):
+        h = build_head(gender)
+        vs = h["verts"]
+        for f in h["faces"]:
+            for i in range(1, len(f) - 1):
+                tris.append((vs[f[0]], vs[f[i]], vs[f[i + 1]]))
+    _HAIR_HEAD_TRIS_CACHE = tris
+    return tris
+
+
+def _hair_ray_far_hit(origin, direction, tris):
+    ox, oy, oz = origin
+    dx, dy, dz = direction
+    best = None
+    for a, b, c in tris:
+        e1x, e1y, e1z = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        e2x, e2y, e2z = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        hx = dy * e2z - dz * e2y
+        hy = dz * e2x - dx * e2z
+        hz = dx * e2y - dy * e2x
+        det = e1x * hx + e1y * hy + e1z * hz
+        if abs(det) < 1e-12:
+            continue
+        inv = 1.0 / det
+        sx, sy, sz = ox - a[0], oy - a[1], oz - a[2]
+        u = inv * (sx * hx + sy * hy + sz * hz)
+        if u < -1e-7 or u > 1.0 + 1e-7:
+            continue
+        qx = sy * e1z - sz * e1y
+        qy = sz * e1x - sx * e1z
+        qz = sx * e1y - sy * e1x
+        v = inv * (dx * qx + dy * qy + dz * qz)
+        if v < -1e-7 or u + v > 1.0 + 1e-7:
+            continue
+        t = inv * (e2x * qx + e2y * qy + e2z * qz)
+        if t > 1e-6 and (best is None or t > best):
+            best = t
+    return best
+
+
+def _hair_project_point(p, tris, clearance, exact=False, origin=_HAIR_RAY_ORIGIN):
+    dx, dy, dz = p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]
+    dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dist < 1e-8:
+        return p
+    ux, uy, uz = dx / dist, dy / dist, dz / dist
+    far = _hair_ray_far_hit(origin, (ux, uy, uz), tris)
+    if far is None:
+        return p
+    target = far + clearance
+    if exact or dist < target:
+        d = target
+        return [origin[0] + ux * d, origin[1] + uy * d, origin[2] + uz * d]
+    return p
+
+
+def add_hair_cap_dome(mb, cap_offset=0.013):
+    """Casca craniana conectada ao crânio: borda colada + topo/massa estufados."""
+    tris = _hair_get_head_tris()
+    n_phi, n_rows = 32, 10
+    edge_clear = 0.0045  # folga mínima junto à linha capilar (sem vão visível por baixo)
+    rim_clear = 0.0046   # aba/bisel final encostando na superfície da cabeça
+    top_dir = (0.0, 1.0, 0.0)
+    top_far = _hair_ray_far_hit(_HAIR_RAY_ORIGIN, top_dir, tris) or 0.225
+    top_puff = 0.010 + 0.022
+    top_v = mb.add_vert(
+        _HAIR_RAY_ORIGIN[0],
+        _HAIR_RAY_ORIGIN[1] + top_far + cap_offset + top_puff,
+        _HAIR_RAY_ORIGIN[2],
+    )
+    bottom_dirs = []
+    theta_bs = []
+    for k in range(n_phi):
+        phi = (k / n_phi) * math.tau
+        s, c = math.sin(phi), math.cos(phi)
+        # Linha capilar curva: arco frontal suave descendo nas têmporas e nuca.
+        front = max(0.0, c)
+        back = max(0.0, -c)
+        yb = 0.072 + 0.042 * (front ** 1.8) - 0.012 * (s * s) - 0.168 * (back ** 1.25)
+        vx = 0.205 * s * (1.0 - 0.06 * front)
+        vz = (0.202 if c >= 0.0 else 0.238) * c
+        vy = yb - _HAIR_RAY_ORIGIN[1]
+        vl = math.sqrt(vx * vx + vy * vy + vz * vz)
+        bd = (vx / vl, vy / vl, vz / vl)
+        bottom_dirs.append(bd)
+        theta_bs.append(math.acos(max(-1.0, min(1.0, bd[1]))))
+    grid_dirs = []
+    grid_dist = []
+    grid_fars = []
+    for row in range(1, n_rows + 1):
+        t = row / n_rows
+        # Mistura borda->coroa: 0 na linha capilar, 1 a partir de ~55% da altura.
+        u = max(0.0, min(1.0, (1.0 - t) / 0.55))
+        blend = u * u * (3.0 - 2.0 * u)
+        row_dirs = []
+        row_dist = []
+        row_fars = []
+        for k in range(n_phi):
+            theta_b = theta_bs[k]
+            theta = theta_b * t
+            phi = (k / n_phi) * math.tau
+            st = math.sin(theta)
+            d = (st * math.sin(phi), math.cos(theta), st * math.cos(phi))
+            far = _hair_ray_far_hit(_HAIR_RAY_ORIGIN, d, tris)
+            if far is None:
+                far = top_far * 0.95
+            # Volume só no topo/massa: perto do crânio a folga cai para edge_clear.
+            puff = 0.010 + 0.022 * (max(0.0, d[1]) ** 1.8)
+            clear = edge_clear + (cap_offset + puff - edge_clear) * blend
+            row_dirs.append(d)
+            row_fars.append(far)
+            row_dist.append(far + clear)
+        grid_dirs.append(row_dirs)
+        grid_dist.append(row_dist)
+        grid_fars.append(row_fars)
+    # Saliências abruptas (orelhas): folga extra local para nenhuma aresta cortar o crânio.
+    for r_i in range(n_rows):
+        for k in range(n_phi):
+            f = grid_fars[r_i][k]
+            near_f = [
+                grid_fars[rr][(k + dk) % n_phi]
+                for rr in range(max(0, r_i - 1), min(n_rows, r_i + 2))
+                for dk in (-2, -1, 1, 2)
+            ]
+            mn = min(near_f) if near_f else f
+            if f - mn > 0.004:
+                grid_dist[r_i][k] += min(0.012, 0.6 * (f - mn))
+    # Dilata o raio pelos vizinhos angulares: nenhuma aresta da calota corta a orelha.
     rings = []
-    for li, (y, rx, rzf, rzb) in enumerate(dome):
-        r = []
-        for k in range(12):
-            ang = (k / 12) * math.tau
-            x = math.sin(ang) * rx
-            ca = math.cos(ang)
-            vy = y
-            if li == 0:
-                if ca > 0.2:
-                    vy = y + 0.035 * ((ca - 0.2) / 0.8)  # 0.065..0.10 acima dos olhos e orelhas
-                elif ca < -0.2:
-                    t = (-ca - 0.2) / 0.8
-                    vy = 0.065 + t * (-0.095 - 0.065)  # 0.065..-0.095 cobrindo a nuca
-            elif li == 1 and ca < -0.2:
-                t = (-ca - 0.2) / 0.8
-                vy = y - 0.055 * t
-            z = ca * (rzf if ca >= 0 else rzb)
-            r.append(mb.add_vert(x, vy, z))
-        rings.append(r)
-    mb.add_ring_tube(rings, cap_bottom=True, cap_top=True)
+    bottom_ring_dist = [0.0] * n_phi
+    for row in range(n_rows):
+        ring = []
+        for k in range(n_phi):
+            dist = grid_dist[row][k]
+            # A linha capilar não herda o puff das linhas superiores (mantém a borda colada).
+            rr_lo = row if row == n_rows - 1 else max(0, row - 1)
+            rr_hi = min(n_rows - 1, row + 1) if row < n_rows - 1 else row
+            for rr in range(rr_lo, rr_hi + 1):
+                for dk in (-2, -1, 0, 1, 2):
+                    dist = max(dist, grid_dist[rr][(k + dk) % n_phi])
+            if row == n_rows - 1:
+                bottom_ring_dist[k] = dist
+            d = grid_dirs[row][k]
+            ring.append(mb.add_vert(
+                _HAIR_RAY_ORIGIN[0] + d[0] * dist,
+                _HAIR_RAY_ORIGIN[1] + d[1] * dist,
+                _HAIR_RAY_ORIGIN[2] + d[2] * dist,
+            ))
+        rings.append(ring)
+    # Aba/bisel inferior descendo um pouco mais do que a linha capilar e colada na cabeça.
+    rim_step = 0.11
+    rim_fars = []
+    rim_dirs = []
+    for k in range(n_phi):
+        theta = min(math.pi - 0.08, theta_bs[k] + rim_step)
+        phi = (k / n_phi) * math.tau
+        st = math.sin(theta)
+        d = (st * math.sin(phi), math.cos(theta), st * math.cos(phi))
+        far = _hair_ray_far_hit(_HAIR_RAY_ORIGIN, d, tris)
+        if far is None:
+            far = top_far * 0.95
+        rim_dirs.append(d)
+        rim_fars.append(far)
+    rim_data = []
+    for k in range(n_phi):
+        far = rim_fars[k]
+        near = [rim_fars[(k + dk) % n_phi] for dk in (-2, -1, 1, 2)]
+        # Saliências abruptas (orelhas): leve folga extra só na aba para a dobra não cortar.
+        ear_pad = min(0.008, 0.5 * max(0.0, far - min(near))) if near else 0.0
+        dist = max(far + rim_clear + ear_pad, bottom_ring_dist[k])
+        rim_data.append((rim_dirs[k], dist))
+    rim_ring = []
+    for k in range(n_phi):
+        d, dist = rim_data[k]
+        # Mantém a aba segura sobre saliências (orelhas) sem inflar a borda toda.
+        for dk in (-2, -1, 1, 2):
+            dist = max(dist, rim_data[(k + dk) % n_phi][1])
+        rim_ring.append(mb.add_vert(
+            _HAIR_RAY_ORIGIN[0] + d[0] * dist,
+            _HAIR_RAY_ORIGIN[1] + d[1] * dist,
+            _HAIR_RAY_ORIGIN[2] + d[2] * dist,
+        ))
+    rings.append(rim_ring)
+    for k in range(n_phi):
+        kn = (k + 1) % n_phi
+        mb.add_face([top_v, rings[0][k], rings[0][kn]])
+    for r_i in range(len(rings) - 1):
+        r0, r1 = rings[r_i], rings[r_i + 1]
+        for k in range(n_phi):
+            kn = (k + 1) % n_phi
+            mb.add_face([r0[k], r1[k], r1[kn], r0[kn]])
+
+
+def _add_hair_strand(mb, controls, pref_normal, layer, base_clearance=0.013, sub=3, sides=6, layer_spacing=0.008):
+    """Mecha/volume facetado de seção hexagonal: preserva espessura real em vez de achatar na casca."""
+    tris = _hair_get_head_tris()
+    max_w = max(max(0.001, c[1]) for c in controls)
+    sag_pad = min(0.010, 0.002 + 0.04 * max_w)
+    min_clear = base_clearance + layer_spacing * layer + sag_pad
+    samples = []
+    for i in range(len(controls) - 1):
+        p0, w0, t0 = controls[i]
+        p1, w1, t1 = controls[i + 1]
+        for j in range(sub):
+            u = j / sub
+            samples.append((
+                [p0[k] + (p1[k] - p0[k]) * u for k in range(3)],
+                w0 + (w1 - w0) * u,
+                t0 + (t1 - t0) * u,
+            ))
+    pn, wn, tn = controls[-1]
+    samples.append((list(pn), wn, tn))
+
+    # 1) Projeta apenas a linha central (empurra para fora só o necessário),
+    #    reservando espaço para a meia-espessura do bloco.
+    #    A raiz é afunilada e encostada no crânio para nascer dentro da calota,
+    #    em vez de espetar acima da curvatura do topo como bloco solto.
+    root_clear = max(0.007, min(0.014, min_clear * 0.5))
+    def sample_clear(i):
+        if i == 0:
+            return root_clear
+        if i == 1:
+            return min_clear * 0.75
+        return min_clear
+    def sample_taper(i):
+        if i == 0:
+            return 0.52
+        if i == 1:
+            return 0.80
+        return 1.0
+    centers = []
+    for i, (p, _w, t) in enumerate(samples):
+        clear_i = sample_clear(i)
+        taper_i = sample_taper(i)
+        core_clear = clear_i + 0.35 * max(0.001, t * taper_i) + 0.003
+        centers.append(_hair_project_point(p, tris, core_clear))
+
+    nref = (pref_normal[0], pref_normal[1], pref_normal[2])
+    nl = math.sqrt(sum(c * c for c in nref))
+    nref = tuple(c / nl for c in nref) if nl > 1e-8 else (0.0, 0.0, 1.0)
+    rings = []
+    for i, (_p, w, t) in enumerate(samples):
+        p = centers[i]
+        if i == 0:
+            tang = [centers[1][k] - p[k] for k in range(3)]
+        elif i == len(centers) - 1:
+            tang = [p[k] - centers[i - 1][k] for k in range(3)]
+        else:
+            tang = [centers[i + 1][k] - centers[i - 1][k] for k in range(3)]
+        tl = math.sqrt(sum(c * c for c in tang))
+        tang = [c / tl for c in tang] if tl > 1e-8 else [0.0, -1.0, 0.0]
+        dot = sum(nref[k] * tang[k] for k in range(3))
+        fwd = [nref[k] - tang[k] * dot for k in range(3)]
+        fl = math.sqrt(sum(c * c for c in fwd))
+        if fl < 1e-4:
+            alt = (1.0, 0.0, 0.0) if abs(tang[0]) < 0.9 else (0.0, 0.0, 1.0)
+            dot = sum(alt[k] * tang[k] for k in range(3))
+            fwd = [alt[k] - tang[k] * dot for k in range(3)]
+            fl = math.sqrt(sum(c * c for c in fwd))
+        fwd = [c / fl for c in fwd]
+        right = [
+            fwd[1] * tang[2] - fwd[2] * tang[1],
+            fwd[2] * tang[0] - fwd[0] * tang[2],
+            fwd[0] * tang[1] - fwd[1] * tang[0],
+        ]
+        rl = math.sqrt(sum(c * c for c in right))
+        right = [c / rl for c in right] if rl > 1e-8 else (1.0, 0.0, 0.0)
+        clear_i = sample_clear(i)
+        taper_i = sample_taper(i)
+        w = max(0.001, w * taper_i)
+        t = max(0.001, t * taper_i)
+        is_tip = i == len(samples) - 1 and w <= 0.016
+        if is_tip:
+            pp = _hair_project_point(p, tris, min_clear + 0.003)
+            rings.append([mb.add_vert(*pp)])
+            continue
+        ring = []
+        for k in range(sides):
+            ang = (k / sides) * math.tau
+            cw = math.cos(ang) * w * 0.5
+            st = math.sin(ang) * t * 0.5
+            q = [p[j] + right[j] * cw + fwd[j] * st for j in range(3)]
+            qp = _hair_project_point(q, tris, clear_i)
+            ring.append(mb.add_vert(*qp))
+        rings.append(ring)
+
+    # Tampa da raiz (voltada para trás, apoiada no anel seguinte)
+    if len(rings[0]) >= 3:
+        r0 = rings[0]
+        c0 = v_avg([mb.verts[i] for i in r0])
+        c0 = _hair_project_point(c0, tris, root_clear)
+        ci = mb.add_vert(*c0)
+        for k in range(len(r0)):
+            mb.add_face([ci, r0[(k + 1) % len(r0)], r0[k]])
+
+    # Corpo e ponta (winding manual pela ordem anel→centro, sempre consistente)
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        if len(r1) == 1:
+            tip = r1[0]
+            for k in range(len(r0)):
+                mb.add_face([r0[k], r0[(k + 1) % len(r0)], tip])
+        else:
+            for k in range(len(r0)):
+                kn = (k + 1) % len(r0)
+                mb.add_face([r0[k], r0[kn], r1[kn], r1[k]])
+
+    # Tampa final apenas quando a ponta não foi fechada em bico
+    if len(rings[-1]) >= 3:
+        rl = rings[-1]
+        cl = v_avg([mb.verts[i] for i in rl])
+        cl = _hair_project_point(cl, tris, min_clear)
+        ci = mb.add_vert(*cl)
+        for k in range(len(rl)):
+            mb.add_face([ci, rl[k], rl[(k + 1) % len(rl)]])
 
 
 def build_hair_preset(name):
+    """Silhuetas chibi/anime em blocos grossos: calota estufada + mechas orgânicas sobrepostas."""
     mb = MeshBuilder(f"HAIR_{name.upper()}", space="local")
     add_hair_cap_dome(mb)
 
-    if name == "adriana_normal":
-        # Franja varrendo da direita para a esquerda
-        bangs = [
-            [((0.09, 0.20, 0.12), 0.10, 0.05), ((-0.02, 0.15, 0.19), 0.09, 0.045), ((-0.13, 0.04, 0.16), 0.06, 0.035), ((-0.16, -0.06, 0.13), 0.01, 0.01)],
-            [((0.14, 0.16, 0.09), 0.07, 0.04), ((0.16, 0.06, 0.13), 0.06, 0.035), ((0.15, -0.05, 0.12), 0.01, 0.01)],
-            # Mecha frontal enrolada no ombro esquerdo (+X)
-            [((0.15, 0.08, 0.11), 0.07, 0.045), ((0.19, -0.10, 0.13), 0.085, 0.05), ((0.16, -0.26, 0.12), 0.07, 0.04), ((0.10, -0.32, 0.14), 0.01, 0.01)],
-        ]
-        for sp in bangs:
-            mb.add_loft(sp, pref_normal=(0, 0, 1), sides=4, tip_point=True)
+    def strand(ctrl, normal, layer, sub=3):
+        # Presets abraçam o crânio: folga base/layer menor que o custom (casca já colada).
+        _add_hair_strand(mb, ctrl, normal, layer, base_clearance=0.006, sub=sub, layer_spacing=0.006)
 
-        # Rabo de cavalo alto + elástico
-        mb.add_loft([
-            ((0.0, 0.21, -0.15), 0.11, 0.11),
-            ((0.0, 0.25, -0.185), 0.13, 0.13),
-        ], pref_normal=(0, 1, 0), sides=8)
-        # 5 pontas traseiras
-        for i, xoff in enumerate((-0.14, -0.07, 0.0, 0.07, 0.14)):
-            tip_y = -0.38 if i == 2 else (-0.34 if i in (1, 3) else -0.30)
-            mb.add_loft([
-                ((xoff * 0.35, 0.24, -0.19), 0.09, 0.07),
-                ((xoff * 0.75, 0.02, -0.19), 0.10, 0.07),
-                ((xoff * 1.15, -0.20, -0.175), 0.08, 0.05),
-                ((xoff * 1.05, tip_y, -0.165), 0.01, 0.01),
-            ], pref_normal=(0, 0, -1), sides=4, tip_point=True)
+    if name == "adriana_normal":
+        # Franja grande varrendo de +X para -X, larga e com volume (layer 2)
+        strand([
+            ((0.085, 0.220, 0.085), 0.110, 0.048),
+            ((0.055, 0.196, 0.156), 0.160, 0.054),
+            ((-0.020, 0.155, 0.198), 0.155, 0.052),
+            ((-0.100, 0.095, 0.190), 0.125, 0.048),
+            ((-0.160, 0.040, 0.165), 0.085, 0.038),
+            ((-0.182, -0.020, 0.148), 0.013, 0.013),
+        ], (-0.15, 0.10, 1.0), 2)
+        # Mecha lateral da franja no lado +X, abrindo a testa
+        strand([
+            ((0.125, 0.212, 0.060), 0.105, 0.044),
+            ((0.175, 0.166, 0.115), 0.115, 0.050),
+            ((0.198, 0.085, 0.133), 0.100, 0.048),
+            ((0.185, -0.010, 0.123), 0.070, 0.038),
+            ((0.165, -0.075, 0.116), 0.013, 0.013),
+        ], (0.55, 0.10, 1.0), 2)
+        for side in (1, -1):
+            # Bloco lateral grosso emoldurando o rosto (layer 1)
+            strand([
+                ((0.095 * side, 0.186, 0.060), 0.115, 0.048),
+                ((0.175 * side, 0.122, 0.080), 0.130, 0.056),
+                ((0.200 * side, 0.000, 0.086), 0.125, 0.056),
+                ((0.188 * side, -0.130, 0.082), 0.105, 0.050),
+                ((0.160 * side, -0.235, 0.086), 0.070, 0.038),
+                ((0.135 * side, -0.300, 0.092), 0.013, 0.013),
+            ], (side * 1.0, 0.0, 0.25), 1)
+            # Volume lateral traseiro ligando as laterais ao rabo (segue o crânio)
+            strand([
+                ((0.118 * side, 0.184, -0.020), 0.118, 0.052),
+                ((0.182 * side, 0.104, -0.050), 0.145, 0.064),
+                ((0.196 * side, -0.035, -0.078), 0.150, 0.066),
+                ((0.170 * side, -0.185, -0.090), 0.120, 0.058),
+                ((0.145 * side, -0.280, -0.098), 0.013, 0.013),
+            ], (side * 1.0, 0.0, -0.15), 1)
+        # Rabo de cavalo alto: arco suave sobre a coroa (sem picos) e 5 pontas agrupadas
+        for i, u in enumerate((-1.0, -0.5, 0.0, 0.5, 1.0)):
+            tip_y = -0.368 + abs(u) * 0.082
+            strand([
+                ((u * 0.062, 0.204, -0.095), 0.100, 0.050),
+                ((u * 0.092, 0.232, -0.148), 0.132, 0.064),
+                ((u * 0.128, 0.148, -0.198), 0.150, 0.076),
+                ((u * 0.145, -0.012, -0.208), 0.145, 0.072),
+                ((u * 0.138, -0.170, -0.150), 0.110, 0.058),
+                ((u * 0.122, tip_y, -0.115), 0.013, 0.013),
+            ], (u * 0.30, 0.10, -1.0), 2 if i == 2 else 1)
 
     elif name == "gabishin":
-        # Franja serrilhada de 4 pontas
-        for xo, yo in ((-0.08, 0.02), (-0.02, 0.01), (0.04, 0.03), (0.10, 0.00)):
-            mb.add_loft([
-                ((xo, 0.18, 0.14), 0.06, 0.04),
-                ((xo * 1.05, 0.10, 0.185), 0.05, 0.035),
-                ((xo * 1.08, yo, 0.175), 0.01, 0.01),
-            ], pref_normal=(0, 0, 1), sides=4, tip_point=True)
-        # Mecha fina lateral direita (-X)
-        mb.add_loft([
-            ((-0.17, 0.12, 0.06), 0.055, 0.035),
-            ((-0.19, -0.08, 0.08), 0.045, 0.03),
-            ((-0.17, -0.27, 0.06), 0.01, 0.01),
-        ], pref_normal=(-1, 0, 0), sides=4, tip_point=True)
-        # Presilha dupla na têmpora esquerda (+X)
-        mb.add_box_oriented((0.145, 0.135, 0.115), (0.7, -0.35, -0.62), (0.25, 0.94, -0.22), (0.66, 0.0, 0.75), 0.038, 0.009, 0.010)
-        mb.add_box_oriented((0.140, 0.112, 0.122), (0.7, -0.35, -0.62), (0.25, 0.94, -0.22), (0.66, 0.0, 0.75), 0.038, 0.009, 0.010)
-        # Manto traseiro em 7 pontas
+        # Franja em 4 blocos largos com pontas irregulares (layer 2) - contorno frontal mantido
+        bangs = (
+            (-0.105, 0.035), (-0.035, 0.002), (0.040, 0.040), (0.112, 0.008),
+        )
+        for xo, yo in bangs:
+            strand([
+                ((xo * 0.90, 0.224, 0.058), 0.105, 0.046),
+                ((xo * 0.98, 0.202, 0.140), 0.115, 0.052),
+                ((xo * 1.04, 0.108, 0.185), 0.105, 0.048),
+                ((xo * 1.08, yo, 0.178), 0.013, 0.013),
+            ], (xo * 1.6, 0.10, 1.0), 2)
+        for side in (1, -1):
+            # Bloco lateral frontal reto/cheio (layer 1)
+            strand([
+                ((0.100 * side, 0.208, 0.045), 0.115, 0.052),
+                ((0.188 * side, 0.138, 0.070), 0.135, 0.060),
+                ((0.210 * side, -0.010, 0.080), 0.140, 0.062),
+                ((0.200 * side, -0.160, 0.080), 0.120, 0.056),
+                ((0.176 * side, -0.275, 0.088), 0.075, 0.040),
+                ((0.156 * side, -0.330, 0.094), 0.013, 0.013),
+            ], (side * 1.0, 0.0, 0.22), 1)
+            # Volume lateral/traseiro (layer 1) - arco próximo ao crânio
+            strand([
+                ((0.118 * side, 0.206, -0.030), 0.125, 0.058),
+                ((0.184 * side, 0.118, -0.058), 0.145, 0.068),
+                ((0.198 * side, -0.040, -0.080), 0.150, 0.070),
+                ((0.178 * side, -0.200, -0.088), 0.125, 0.062),
+                ((0.156 * side, -0.312, -0.082), 0.013, 0.013),
+            ], (side * 1.0, 0.0, -0.12), 1)
+        # Manto traseiro em 7 blocos/pontas sobrepostos (layer 1) - occipital/nuca na curva real
         for i in range(7):
             u = (i / 6) * 2.0 - 1.0
-            tip_y = -0.34 + abs(u) * 0.08
-            mb.add_loft([
-                ((u * 0.13, 0.12, -0.14), 0.08, 0.06),
-                ((u * 0.18, -0.08, -0.18), 0.085, 0.065),
-                ((u * 0.23, -0.24, -0.17), 0.065, 0.045),
-                ((u * 0.21, tip_y, -0.15), 0.01, 0.01),
-            ], pref_normal=(0, 0, -1), sides=4, tip_point=True)
+            tip_y = -0.352 + abs(u) * 0.072
+            strand([
+                ((u * 0.090, 0.220, -0.108), 0.120, 0.058),
+                ((u * 0.132, 0.165, -0.168), 0.145, 0.070),
+                ((u * 0.150, 0.050, -0.195), 0.150, 0.072),
+                ((u * 0.152, -0.085, -0.168), 0.135, 0.066),
+                ((u * 0.142, -0.212, -0.112), 0.105, 0.055),
+                ((u * 0.130, tip_y, -0.078), 0.013, 0.013),
+            ], (u * 0.25, 0.08, -1.0), 1)
 
     elif name == "mariana_kary":
-        # Cortinas laterais em zigue-zague com risca central em "M"
         for side in (1, -1):
-            mb.add_loft([
-                ((0.02 * side, 0.20, 0.13), 0.075, 0.045),
-                ((0.165 * side, 0.14, 0.13), 0.075, 0.045),
-                ((0.185 * side, 0.02, 0.11), 0.080, 0.048),
-                ((0.165 * side, -0.10, 0.10), 0.075, 0.045),
-                ((0.205 * side, -0.22, 0.08), 0.065, 0.040),
-                ((0.230 * side, -0.27, 0.07), 0.01, 0.01),
-            ], pref_normal=(0, 0, 1), sides=4, tip_point=True)
-        # Costas em 3 degraus plissados
+            # Mecha frontal/swept da risca até a têmpora: cobre a borda da calota na testa
+            strand([
+                ((0.012 * side, 0.224, 0.075), 0.095, 0.042),
+                ((0.055 * side, 0.200, 0.132), 0.110, 0.048),
+                ((0.090 * side, 0.160, 0.154), 0.105, 0.048),
+                ((0.106 * side, 0.105, 0.158), 0.095, 0.044),
+                ((0.092 * side, 0.052, 0.148), 0.062, 0.036),
+                ((0.074 * side, 0.020, 0.140), 0.013, 0.013),
+            ], (side * 0.5, 0.12, 1.0), 2)
+            # Cortina lateral em zigue-zague com ponta virada (layer 2)
+            strand([
+                ((0.032 * side, 0.224, 0.090), 0.105, 0.046),
+                ((0.125 * side, 0.194, 0.136), 0.130, 0.052),
+                ((0.190 * side, 0.113, 0.122), 0.125, 0.050),
+                ((0.158 * side, -0.005, 0.122), 0.105, 0.046),
+                ((0.212 * side, -0.115, 0.092), 0.110, 0.048),
+                ((0.180 * side, -0.225, 0.086), 0.085, 0.040),
+                ((0.235 * side, -0.290, 0.078), 0.013, 0.013),
+            ], (side * 0.85, 0.05, 0.65), 2)
+            # Bloco lateral/traseiro ondulado (layer 1)
+            strand([
+                ((0.112 * side, 0.208, 0.020), 0.120, 0.054),
+                ((0.188 * side, 0.138, -0.028), 0.140, 0.062),
+                ((0.166 * side, 0.010, -0.050), 0.135, 0.060),
+                ((0.208 * side, -0.110, -0.060), 0.135, 0.060),
+                ((0.180 * side, -0.225, -0.068), 0.105, 0.050),
+                ((0.220 * side, -0.302, -0.064), 0.013, 0.013),
+            ], (side * 0.95, 0.0, 0.10), 1)
+        # Camada superior de placas onduladas sobre as costas (layer 2) - arco nivelado
+        for u in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            au = abs(u)
+            strand([
+                ((u * 0.082, 0.220 - au * 0.014, -0.100), 0.120, 0.054),
+                ((u * 0.138, 0.166 - au * 0.010, -0.162), 0.145, 0.062),
+                ((u * 0.128, 0.046, -0.188), 0.140, 0.060),
+                ((u * 0.158, -0.064, -0.160), 0.110, 0.054),
+                ((u * 0.142, -0.146 + au * 0.028, -0.122), 0.013, 0.013),
+            ], (u * 0.25, 0.08, -1.0), 2)
+        # Camada inferior em 7 blocos/pontas (layer 1) - segue nuca
         for i in range(7):
             u = (i / 6) * 2.0 - 1.0
-            tip_y = -0.34 + abs(u) * 0.07
-            mb.add_loft([
-                ((u * 0.14, 0.14, -0.145), 0.08, 0.055),
-                ((u * 0.19, 0.00, -0.175), 0.095, 0.065),
-                ((u * 0.16, -0.11, -0.160), 0.085, 0.055),
-                ((u * 0.23, -0.22, -0.190), 0.085, 0.055),
-                ((u * 0.22, tip_y, -0.155), 0.01, 0.01),
-            ], pref_normal=(0, 0, -1), sides=4, tip_point=True)
+            tip_y = -0.362 + abs(u) * 0.072
+            strand([
+                ((u * 0.085, 0.214, -0.104), 0.125, 0.058),
+                ((u * 0.130, 0.135, -0.168), 0.150, 0.068),
+                ((u * 0.112, 0.006, -0.192), 0.155, 0.072),
+                ((u * 0.158, -0.118, -0.170), 0.145, 0.066),
+                ((u * 0.146, -0.242, -0.112), 0.110, 0.056),
+                ((u * 0.132, tip_y, -0.080), 0.013, 0.013),
+            ], (u * 0.25, 0.05, -1.0), 1)
 
     return mb.to_dict()
 

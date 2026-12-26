@@ -464,8 +464,12 @@ export function buildCharacterFromSpec(spec, pack, options = {}) {
   if (presetActive) {
     const presetMesh = buildMorphedMesh(pack.hairPresets[hairPresetName], {}, hairMat);
     presetMesh.name = `hair_preset_${hairPresetName}`;
+    // Os presets já são exportados no espaço local da cabeça (origem no crânio).
+    // "Alinhar em crown_back" não deve transladar o cabelo: ele apenas acompanha
+    // a cabeça (ex.: quando a cabeça é alinhada em neck_top), ficando na mesma
+    // posição com o checkbox ligado ou desligado.
+    if (headMesh) presetMesh.position.copy(headMesh.position);
     if (alignHairToCrown && sockets.crown_back) {
-      presetMesh.position.set(...sockets.crown_back.pos);
       socketsUsed.push('crown_back');
     }
     group.add(presetMesh);
