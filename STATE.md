@@ -1,6 +1,6 @@
 # STATE.md
 
-**Status do projeto:** `SILHUETAS DOS PRESETS + ALINHAMENTO CROWN_BACK CORRIGIDO (T26)`
+**Status do projeto:** `AJUSTE FINO VISUAL DOS 3 PRESETS - VOLUME TRASEIRO E CALOTA (T27)`
 
 ## Estado dos arquivos de código
 
@@ -13,10 +13,14 @@
 | `validator/check_silhouette.js` | `[PRONTO - TESTADO (SPEC + PACK OK)]` |
 | `validator/extract_hair_spine.py` | `[PRONTO - AGUARDANDO TESTE]` |
 | `tools/reference_grid.py` | `[PRONTO - AGUARDANDO TESTE]` |
-| `tools/build_preview_pack.py` | `[ATUALIZADO V19 - SILHUETAS DOS 3 PRESETS + CROWN_BACK (T26) - PACK 515.7 KB]` |
+| `tools/build_preview_pack.py` | `[ATUALIZADO V20 - VOLUME TRASEIRO CONTIDO + CALOTA RECUADA/TOPO ARREDONDADO (T27) - PACK 515.8 KB]` |
 | `tools/serve_viewer.py` | `[NOVO - SERVIDOR LOCAL 127.0.0.1:8000 SEM CACHE]` |
 
 ## Última ação realizada
+- **T27 - ajuste fino visual em `mariana_kary`, `adriana_normal` e `gabishin` (escopo único: `tools/build_preview_pack.py`; male+female):**
+  - **Volume traseiro/occipital:** mechas posteriores dos 3 presets aproximadas do crânio (z mín. -0.299/-0.291/-0.290 -> -0.282/-0.277/-0.281; bbox ymin -0.368/-0.352/-0.362 -> -0.380/-0.370/-0.382 com queda mais vertical perto dos ombros; larguras reduzidas ~8-10%).
+  - **Calota:** linha frontal recuada/subida (`vz` frontal 0.202 -> 0.188; `yb` frontal 0.072+0.042 -> 0.070+0.085*front^2, ápice 0.155) ocultando a faixa escura na testa da Mariana e sob a franja da Adriana; topo menos estufado (`top_puff` 0.032 -> 0.024; `puff` 0.010+0.022 -> 0.008+0.016) arredondando a coroa em COSTAS.
+  - **Verificação:** `python tools/build_preview_pack.py` -> pack **515.8 KB**; `node --check runtime_threejs/chibiBuilder.js` OK; inline check 3 presets x male/female: **`verts_inside_head=0`, `face_centers_inside_head=0`, `dense_inside=0`** (folgas mín. v 0.00862/0.01108; fc 0.01006/0.01259; dense 0.00123/0.00977). Render 3 vistas conferido. `crown_back`/`chibiBuilder.js`/`custom (spine)`/corpo/mãos/cabeça/calçado/viewer/`serve_viewer.py` intocados.
 - **T26 — alinhamento `crown_back` + silhueta dos 3 presets (`tools/build_preview_pack.py` + `runtime_threejs/chibiBuilder.js`, escopo único):**
   - **Bug `crown_back`:** `chibiBuilder.js` fazia `presetMesh.position.set(...crown_back.pos)` = `[0, 0.14, -0.155]`, somando um offset sobre presets já exportados no espaço local da cabeça (subiam/iam para trás). Agora o preset apenas acompanha `headMesh.position` (como o `custom (spine)`, que segue sem socket); `alignHairToCrown` só registra `crown_back` em `socketsUsed` — **delta ligado vs desligado = `[0, 0, 0]`** (antes era `[0, +0.14, -0.155]`).
   - **Presets (Python):** helper de patch com folga base 0.006 + 0.006/layer (abraça o crânio); occipitais/nuca das 3 presets trazidos para a curvatura real (z ~-0.10..-0.19 em vez de -0.21..-0.27) e só abrindo nas pontas; Adriana com rabo em arco baixo (y raiz 0.204→0.232) sem picos/cantos; Mariana com 2 mechas frontais swept da risca às têmporas cobrindo a borda da calota e placas superiores niveladas; Gabishin mantém franja e ganha arco lateral/traseiro e manto em curva suave; `rim_clear` 0.0046.

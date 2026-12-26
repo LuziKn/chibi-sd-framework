@@ -1877,7 +1877,7 @@ def add_hair_cap_dome(mb, cap_offset=0.013):
     rim_clear = 0.0046   # aba/bisel final encostando na superfície da cabeça
     top_dir = (0.0, 1.0, 0.0)
     top_far = _hair_ray_far_hit(_HAIR_RAY_ORIGIN, top_dir, tris) or 0.225
-    top_puff = 0.010 + 0.022
+    top_puff = 0.008 + 0.016
     top_v = mb.add_vert(
         _HAIR_RAY_ORIGIN[0],
         _HAIR_RAY_ORIGIN[1] + top_far + cap_offset + top_puff,
@@ -1889,11 +1889,12 @@ def add_hair_cap_dome(mb, cap_offset=0.013):
         phi = (k / n_phi) * math.tau
         s, c = math.sin(phi), math.cos(phi)
         # Linha capilar curva: arco frontal suave descendo nas têmporas e nuca.
+        # Arco frontal mais alto e recuado: a borda da calota fica sob a franja/risca.
         front = max(0.0, c)
         back = max(0.0, -c)
-        yb = 0.072 + 0.042 * (front ** 1.8) - 0.012 * (s * s) - 0.168 * (back ** 1.25)
+        yb = 0.070 + 0.085 * (front ** 2.0) - 0.012 * (s * s) - 0.168 * (back ** 1.25)
         vx = 0.205 * s * (1.0 - 0.06 * front)
-        vz = (0.202 if c >= 0.0 else 0.238) * c
+        vz = (0.188 if c >= 0.0 else 0.238) * c
         vy = yb - _HAIR_RAY_ORIGIN[1]
         vl = math.sqrt(vx * vx + vy * vy + vz * vz)
         bd = (vx / vl, vy / vl, vz / vl)
@@ -1920,7 +1921,7 @@ def add_hair_cap_dome(mb, cap_offset=0.013):
             if far is None:
                 far = top_far * 0.95
             # Volume só no topo/massa: perto do crânio a folga cai para edge_clear.
-            puff = 0.010 + 0.022 * (max(0.0, d[1]) ** 1.8)
+            puff = 0.008 + 0.016 * (max(0.0, d[1]) ** 1.8)
             clear = edge_clear + (cap_offset + puff - edge_clear) * blend
             row_dirs.append(d)
             row_fars.append(far)
@@ -2169,22 +2170,22 @@ def build_hair_preset(name):
             ], (side * 1.0, 0.0, 0.25), 1)
             # Volume lateral traseiro ligando as laterais ao rabo (segue o crânio)
             strand([
-                ((0.118 * side, 0.184, -0.020), 0.118, 0.052),
-                ((0.182 * side, 0.104, -0.050), 0.145, 0.064),
-                ((0.196 * side, -0.035, -0.078), 0.150, 0.066),
-                ((0.170 * side, -0.185, -0.090), 0.120, 0.058),
-                ((0.145 * side, -0.280, -0.098), 0.013, 0.013),
+                ((0.118 * side, 0.184, -0.018), 0.114, 0.046),
+                ((0.180 * side, 0.104, -0.042), 0.135, 0.052),
+                ((0.194 * side, -0.035, -0.064), 0.140, 0.054),
+                ((0.170 * side, -0.185, -0.080), 0.112, 0.048),
+                ((0.148 * side, -0.278, -0.092), 0.013, 0.013),
             ], (side * 1.0, 0.0, -0.15), 1)
-        # Rabo de cavalo alto: arco suave sobre a coroa (sem picos) e 5 pontas agrupadas
+        # Rabo de cavalo: arco suave sobre a coroa, volume traseiro contido e queda vertical
         for i, u in enumerate((-1.0, -0.5, 0.0, 0.5, 1.0)):
-            tip_y = -0.368 + abs(u) * 0.082
+            tip_y = -0.380 + abs(u) * 0.080
             strand([
-                ((u * 0.062, 0.204, -0.095), 0.100, 0.050),
-                ((u * 0.092, 0.232, -0.148), 0.132, 0.064),
-                ((u * 0.128, 0.148, -0.198), 0.150, 0.076),
-                ((u * 0.145, -0.012, -0.208), 0.145, 0.072),
-                ((u * 0.138, -0.170, -0.150), 0.110, 0.058),
-                ((u * 0.122, tip_y, -0.115), 0.013, 0.013),
+                ((u * 0.062, 0.204, -0.092), 0.095, 0.044),
+                ((u * 0.090, 0.232, -0.132), 0.122, 0.050),
+                ((u * 0.124, 0.148, -0.172), 0.138, 0.054),
+                ((u * 0.142, -0.012, -0.180), 0.134, 0.052),
+                ((u * 0.140, -0.165, -0.168), 0.104, 0.044),
+                ((u * 0.128, tip_y, -0.152), 0.013, 0.013),
             ], (u * 0.30, 0.10, -1.0), 2 if i == 2 else 1)
 
     elif name == "gabishin":
@@ -2211,23 +2212,23 @@ def build_hair_preset(name):
             ], (side * 1.0, 0.0, 0.22), 1)
             # Volume lateral/traseiro (layer 1) - arco próximo ao crânio
             strand([
-                ((0.118 * side, 0.206, -0.030), 0.125, 0.058),
-                ((0.184 * side, 0.118, -0.058), 0.145, 0.068),
-                ((0.198 * side, -0.040, -0.080), 0.150, 0.070),
-                ((0.178 * side, -0.200, -0.088), 0.125, 0.062),
-                ((0.156 * side, -0.312, -0.082), 0.013, 0.013),
+                ((0.118 * side, 0.200, -0.026), 0.120, 0.048),
+                ((0.182 * side, 0.114, -0.046), 0.138, 0.054),
+                ((0.196 * side, -0.040, -0.064), 0.142, 0.056),
+                ((0.178 * side, -0.200, -0.078), 0.120, 0.050),
+                ((0.158 * side, -0.312, -0.090), 0.013, 0.013),
             ], (side * 1.0, 0.0, -0.12), 1)
-        # Manto traseiro em 7 blocos/pontas sobrepostos (layer 1) - occipital/nuca na curva real
+        # Manto traseiro em 7 blocos/pontas: occipital contido e queda vertical até os ombros
         for i in range(7):
             u = (i / 6) * 2.0 - 1.0
-            tip_y = -0.352 + abs(u) * 0.072
+            tip_y = -0.370 + abs(u) * 0.070
             strand([
-                ((u * 0.090, 0.220, -0.108), 0.120, 0.058),
-                ((u * 0.132, 0.165, -0.168), 0.145, 0.070),
-                ((u * 0.150, 0.050, -0.195), 0.150, 0.072),
-                ((u * 0.152, -0.085, -0.168), 0.135, 0.066),
-                ((u * 0.142, -0.212, -0.112), 0.105, 0.055),
-                ((u * 0.130, tip_y, -0.078), 0.013, 0.013),
+                ((u * 0.090, 0.218, -0.102), 0.116, 0.048),
+                ((u * 0.132, 0.162, -0.152), 0.138, 0.052),
+                ((u * 0.148, 0.048, -0.170), 0.142, 0.054),
+                ((u * 0.152, -0.085, -0.160), 0.130, 0.050),
+                ((u * 0.146, -0.218, -0.145), 0.104, 0.044),
+                ((u * 0.136, tip_y, -0.142), 0.013, 0.013),
             ], (u * 0.25, 0.08, -1.0), 1)
 
     elif name == "mariana_kary":
@@ -2253,34 +2254,34 @@ def build_hair_preset(name):
             ], (side * 0.85, 0.05, 0.65), 2)
             # Bloco lateral/traseiro ondulado (layer 1)
             strand([
-                ((0.112 * side, 0.208, 0.020), 0.120, 0.054),
-                ((0.188 * side, 0.138, -0.028), 0.140, 0.062),
-                ((0.166 * side, 0.010, -0.050), 0.135, 0.060),
-                ((0.208 * side, -0.110, -0.060), 0.135, 0.060),
-                ((0.180 * side, -0.225, -0.068), 0.105, 0.050),
-                ((0.220 * side, -0.302, -0.064), 0.013, 0.013),
+                ((0.112 * side, 0.204, 0.018), 0.116, 0.046),
+                ((0.186 * side, 0.136, -0.020), 0.134, 0.052),
+                ((0.166 * side, 0.010, -0.040), 0.130, 0.052),
+                ((0.206 * side, -0.112, -0.050), 0.130, 0.052),
+                ((0.182 * side, -0.230, -0.062), 0.102, 0.044),
+                ((0.222 * side, -0.318, -0.076), 0.013, 0.013),
             ], (side * 0.95, 0.0, 0.10), 1)
-        # Camada superior de placas onduladas sobre as costas (layer 2) - arco nivelado
+        # Camada superior de placas onduladas sobre as costas (layer 2) - arco nivelado/contido
         for u in (-1.0, -0.5, 0.0, 0.5, 1.0):
             au = abs(u)
             strand([
-                ((u * 0.082, 0.220 - au * 0.014, -0.100), 0.120, 0.054),
-                ((u * 0.138, 0.166 - au * 0.010, -0.162), 0.145, 0.062),
-                ((u * 0.128, 0.046, -0.188), 0.140, 0.060),
-                ((u * 0.158, -0.064, -0.160), 0.110, 0.054),
-                ((u * 0.142, -0.146 + au * 0.028, -0.122), 0.013, 0.013),
+                ((u * 0.082, 0.220 - au * 0.014, -0.098), 0.116, 0.046),
+                ((u * 0.134, 0.164 - au * 0.010, -0.148), 0.138, 0.050),
+                ((u * 0.126, 0.046, -0.166), 0.134, 0.052),
+                ((u * 0.152, -0.064, -0.150), 0.108, 0.046),
+                ((u * 0.144, -0.152 + au * 0.026, -0.132), 0.013, 0.013),
             ], (u * 0.25, 0.08, -1.0), 2)
-        # Camada inferior em 7 blocos/pontas (layer 1) - segue nuca
+        # Camada inferior em 7 blocos/pontas: nuca contida e queda vertical até os ombros
         for i in range(7):
             u = (i / 6) * 2.0 - 1.0
-            tip_y = -0.362 + abs(u) * 0.072
+            tip_y = -0.382 + abs(u) * 0.074
             strand([
-                ((u * 0.085, 0.214, -0.104), 0.125, 0.058),
-                ((u * 0.130, 0.135, -0.168), 0.150, 0.068),
-                ((u * 0.112, 0.006, -0.192), 0.155, 0.072),
-                ((u * 0.158, -0.118, -0.170), 0.145, 0.066),
-                ((u * 0.146, -0.242, -0.112), 0.110, 0.056),
-                ((u * 0.132, tip_y, -0.080), 0.013, 0.013),
+                ((u * 0.085, 0.214, -0.100), 0.120, 0.046),
+                ((u * 0.128, 0.133, -0.150), 0.142, 0.052),
+                ((u * 0.112, 0.004, -0.168), 0.148, 0.054),
+                ((u * 0.155, -0.120, -0.160), 0.138, 0.050),
+                ((u * 0.146, -0.245, -0.145), 0.106, 0.044),
+                ((u * 0.134, tip_y, -0.140), 0.013, 0.013),
             ], (u * 0.25, 0.05, -1.0), 1)
 
     return mb.to_dict()
